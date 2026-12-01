@@ -50,4 +50,6 @@ app.*.map.json
 # Local proposal working drafts
 /proposals/
 *.pages
+.metadata
+
 

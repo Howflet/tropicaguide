@@ -327,6 +327,57 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
 
+  TripSummary createTrip({
+    required String title,
+    required String destination,
+    required DateTime startDate,
+    required DateTime endDate,
+    double groupBudget = 1200.0,
+  }) {
+    final user = _currentProfile;
+    if (user == null) {
+      throw const AuthException(
+        'unauthenticated',
+        'Sign in before creating a trip.',
+      );
+    }
+    if (title.trim().isEmpty || destination.trim().isEmpty) {
+      throw const AuthException(
+        'invalid-trip',
+        'Trip title and destination are required.',
+      );
+    }
+    if (endDate.isBefore(startDate)) {
+      throw const AuthException(
+        'invalid-dates',
+        'End date cannot be earlier than start date.',
+      );
+    }
+
+    final trip = TripSummary(
+      tripId: 'trip-${DateTime.now().millisecondsSinceEpoch}',
+      title: title.trim(),
+      destination: destination.trim(),
+      startDate: DateTime(startDate.year, startDate.month, startDate.day),
+      endDate: DateTime(endDate.year, endDate.month, endDate.day),
+      ownerId: user.uid,
+      memberIds: [user.uid],
+      memberRoles: {user.uid: 'owner'},
+      groupBudget: groupBudget,
+    );
+    _trips.insert(0, trip);
+    if (useCloudFirebase) {
+      try {
+        FirebaseFirestore.instance
+            .collection('trips')
+            .doc(trip.tripId)
+            .set(trip.toMap());
+      } catch (_) {}
+    }
+    notifyListeners();
+    return trip;
+  }
+
   Future<void> signOut() async {
     _currentProfile = null;
     if (useCloudFirebase) {
