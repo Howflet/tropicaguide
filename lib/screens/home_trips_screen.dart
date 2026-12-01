@@ -3,16 +3,19 @@ import 'package:intl/intl.dart';
 
 import '../models/trip_summary.dart';
 import '../services/auth_service.dart';
+import '../services/itinerary_service.dart';
 import '../theme/tropica_theme.dart';
 import 'profile_preferences_screen.dart';
 import 'trip_workspace_screen.dart';
 
 class HomeTripsScreen extends StatefulWidget {
   final AuthService authService;
+  final ItineraryService itineraryService;
 
   const HomeTripsScreen({
     super.key,
     required this.authService,
+    required this.itineraryService,
   });
 
   @override
@@ -29,8 +32,98 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
         builder: (_) => TripWorkspaceScreen(
           trip: trip,
           authService: widget.authService,
+          itineraryService: widget.itineraryService,
         ),
       ),
+    );
+  }
+
+  Future<void> _showCreateTripDialog() async {
+    final titleController = TextEditingController();
+    final destinationController = TextEditingController();
+    final budgetController = TextEditingController(text: '1400');
+    String? dialogError;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              title: const Text('Start New Collaborative Trip'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (dialogError != null) ...[
+                      Text(
+                        dialogError!,
+                        style: TextStyle(color: Colors.red.shade700),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    TextField(
+                      key: const Key('new_trip_title_input'),
+                      controller: titleController,
+                      decoration: const InputDecoration(
+                        labelText: 'Trip Title',
+                        hintText: 'e.g., Nassau Island Hop',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      key: const Key('new_trip_destination_input'),
+                      controller: destinationController,
+                      decoration: const InputDecoration(
+                        labelText: 'Destination',
+                        hintText: 'e.g., Nassau, Bahamas',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      key: const Key('new_trip_budget_input'),
+                      controller: budgetController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Group Budget (\$)',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  key: const Key('confirm_create_trip_button'),
+                  onPressed: () {
+                    try {
+                      final budget =
+                          double.tryParse(budgetController.text.trim()) ??
+                              1200.0;
+                      widget.authService.createTrip(
+                        title: titleController.text,
+                        destination: destinationController.text,
+                        startDate: DateTime(2026, 7, 10),
+                        endDate: DateTime(2026, 7, 14),
+                        groupBudget: budget,
+                      );
+                      Navigator.of(ctx).pop();
+                    } on AuthException catch (e) {
+                      setDialogState(() {
+                        dialogError = e.message;
+                      });
+                    }
+                  },
+                  child: const Text('Create Trip'),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 
@@ -55,6 +148,18 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
                       ? 'Explore Destinations'
                       : 'Traveler Profile & Preferences',
             ),
+            actions: [
+              if (_bottomTabIndex == 0)
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: FilledButton.tonalIcon(
+                    key: const Key('new_trip_button'),
+                    onPressed: _showCreateTripDialog,
+                    icon: const Icon(Icons.add),
+                    label: const Text('New Trip'),
+                  ),
+                ),
+            ],
           ),
           body: IndexedStack(
             index: _bottomTabIndex,
@@ -135,7 +240,9 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
               isThreeLine: true,
               trailing: Chip(
                 label: Text(
-                  trip.roleFor(widget.authService.currentProfile!.uid).toUpperCase(),
+                  trip
+                      .roleFor(widget.authService.currentProfile!.uid)
+                      .toUpperCase(),
                 ),
               ),
               onTap: () => _openTripDetail(trip),
