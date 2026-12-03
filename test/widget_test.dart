@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tropicaguide/main.dart';
+import 'package:tropicaguide/models/activity_option.dart';
 import 'package:tropicaguide/models/trip_summary.dart';
+import 'package:tropicaguide/services/activity_search_service.dart';
 import 'package:tropicaguide/services/auth_service.dart';
 import 'package:tropicaguide/services/itinerary_service.dart';
 
@@ -315,6 +317,222 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Perez Art Museum Evening Tour'), findsOneWidget);
+    });
+  });
+
+  group(
+      'Week 2 Part B — Activity Search by Location, Category & Budget + Stale/Unavailable/Empty States',
+      () {
+    test(
+        'Filters activities by location, category, and boundary budget while distinguishing live, stale, unavailable, and empty states',
+        () async {
+      final searchService = ActivitySearchService();
+
+      // 1. Live filtering by location + category + budget
+      final liveMiamiFood = searchService.searchActivities(
+        locationQuery: 'Miami',
+        category: 'Local Food',
+        maxBudget: 50.0,
+      );
+      expect(liveMiamiFood.status, equals(ActivityFeedStatus.live));
+      expect(liveMiamiFood.isLive, isTrue);
+      expect(liveMiamiFood.activities, hasLength(1));
+      expect(
+        liveMiamiFood.activities.first.name,
+        equals('Calle Ocho Cuban Espresso & Empanada Tasting'),
+      );
+
+      // 2. Boundary budget check ($0 free activities only)
+      final freeOnly = searchService.searchActivities(
+        locationQuery: 'Miami',
+        maxBudget: 0.0,
+      );
+      expect(freeOnly.status, equals(ActivityFeedStatus.live));
+      expect(freeOnly.activities, hasLength(1));
+      expect(freeOnly.activities.first.budget, equals(0.0));
+
+      // 3. Zero-result / empty filter match
+      final emptyResult = searchService.searchActivities(
+        locationQuery: 'Atlantis',
+        category: 'Nightlife',
+        maxBudget: 10.0,
+      );
+      expect(emptyResult.status, equals(ActivityFeedStatus.empty));
+      expect(emptyResult.isEmpty, isTrue);
+      expect(emptyResult.activities, isEmpty);
+
+      // 4. Stale cached state (offline fallback or cache older than 24h)
+      searchService.setSourceMode(ActivityDataSourceMode.staleCache);
+      final staleResult = searchService.searchActivities(
+        locationQuery: 'San Juan',
+      );
+      expect(staleResult.status, equals(ActivityFeedStatus.staleCache));
+      expect(staleResult.isStale, isTrue);
+      expect(staleResult.activities, isNotEmpty);
+      expect(
+        staleResult.activities.first.source,
+        contains('Offline Firestore Cache'),
+      );
+
+      // 5. Service unavailable state
+      searchService.setSourceMode(ActivityDataSourceMode.unavailable);
+      final unavailableResult = searchService.searchActivities(
+        locationQuery: 'Miami',
+      );
+      expect(unavailableResult.status, equals(ActivityFeedStatus.unavailable));
+      expect(unavailableResult.isUnavailable, isTrue);
+      expect(unavailableResult.activities, isEmpty);
+
+      // 6. Local cache persistence round-trip
+      searchService.setSourceMode(ActivityDataSourceMode.live);
+      await searchService.saveCatalogToCache();
+      final restoredService = ActivitySearchService(initialCatalog: []);
+      await restoredService.loadCatalogFromCache();
+      expect(restoredService.catalog, hasLength(searchService.catalog.length));
+    });
+
+    testWidgets(
+        'Search tab switches between live, stale, unavailable, and empty states and adds an activity to the trip itinerary',
+        (WidgetTester tester) async {
+      final authService = AuthService();
+      final itineraryService = ItineraryService();
+      final searchService = ActivitySearchService();
+      await authService.signInWithEmailAndPassword(
+        email: 'howard@tropicaguide.app',
+        password: 'Tropica2026!',
+      );
+
+      await tester.pumpWidget(
+        TropicaGuideApp(
+          authService: authService,
+          itineraryService: itineraryService,
+          activitySearchService: searchService,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Miami Spring Break'));
+      await tester.pumpAndSettle();
+
+      // Switch to Search tab inside TripWorkspaceScreen
+      await tester.tap(find.text('Search'));
+      await tester.pumpAndSettle();
+
+      // Live state banner is visible initially
+      expect(
+        find.byKey(const Key('activity_status_live_banner')),
+        findsOneWidget,
+      );
+
+      // Switch to Stale Cache chip and verify stale warning banner
+      await tester.tap(find.byKey(const Key('source_mode_stale_chip')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('activity_status_stale_banner')),
+        findsOneWidget,
+      );
+
+      // Switch to Service Unavailable chip and verify unavailable state card + fallback recovery button
+      final searchScrollable = find
+          .descendant(
+            of: find.byKey(const Key('activity_search_list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+
+      final unavailableChip = find.byKey(
+        const Key('source_mode_unavailable_chip'),
+      );
+      await tester.ensureVisible(unavailableChip);
+      await tester.pumpAndSettle();
+      await tester.tap(unavailableChip);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('activity_status_unavailable_banner')),
+        findsOneWidget,
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('activity_unavailable_state_card')),
+        180,
+        scrollable: searchScrollable,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('activity_unavailable_state_card')),
+        findsOneWidget,
+      );
+
+      // Recover back to Live Index
+      final retryBtn = find.byKey(const Key('retry_live_activity_feed_button'));
+      await tester.scrollUntilVisible(
+        retryBtn,
+        120,
+        scrollable: searchScrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(retryBtn);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('activity_status_live_banner')),
+        findsOneWidget,
+      );
+
+      // Scroll back up to filter input and enter an unmatched location
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('activity_location_filter_input')),
+        -180,
+        scrollable: searchScrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('activity_location_filter_input')),
+        'NoSuchIsland123',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('activity_status_empty_banner')),
+        findsOneWidget,
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('activity_empty_state_card')),
+        180,
+        scrollable: searchScrollable,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('activity_empty_state_card')),
+        findsOneWidget,
+      );
+
+      // Reset filters and add an activity directly into the trip itinerary
+      final clearBtn = find.byKey(
+        const Key('empty_state_reset_filters_button'),
+      );
+      await tester.scrollUntilVisible(
+        clearBtn,
+        120,
+        scrollable: searchScrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(clearBtn);
+      await tester.pumpAndSettle();
+
+      final addBtn = find.byKey(
+        const Key('add_activity_to_trip_act-miami-2'),
+      );
+      await tester.scrollUntilVisible(
+        addBtn,
+        180,
+        scrollable: searchScrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(addBtn);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('activity_added_to_trip_banner')),
+        findsOneWidget,
+      );
     });
   });
 }

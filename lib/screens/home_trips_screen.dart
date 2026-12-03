@@ -2,20 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../models/trip_summary.dart';
+import '../services/activity_search_service.dart';
 import '../services/auth_service.dart';
 import '../services/itinerary_service.dart';
 import '../theme/tropica_theme.dart';
+import 'activity_search_screen.dart';
 import 'profile_preferences_screen.dart';
 import 'trip_workspace_screen.dart';
 
 class HomeTripsScreen extends StatefulWidget {
   final AuthService authService;
   final ItineraryService itineraryService;
+  final ActivitySearchService activitySearchService;
 
   const HomeTripsScreen({
     super.key,
     required this.authService,
     required this.itineraryService,
+    required this.activitySearchService,
   });
 
   @override
@@ -33,6 +37,7 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
           trip: trip,
           authService: widget.authService,
           itineraryService: widget.itineraryService,
+          activitySearchService: widget.activitySearchService,
         ),
       ),
     );
@@ -165,7 +170,10 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
             index: _bottomTabIndex,
             children: [
               _buildTripsTab(context, trips),
-              _buildExploreOverviewTab(context),
+              ActivitySearchScreen(
+                searchService: widget.activitySearchService,
+                initialLocationQuery: '',
+              ),
               ProfilePreferencesScreen(authService: widget.authService),
             ],
           ),
@@ -309,44 +317,6 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
             );
           }),
         ],
-      ],
-    );
-  }
-
-  Widget _buildExploreOverviewTab(BuildContext context) {
-    final profile = widget.authService.currentProfile!;
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Saved Destination Shortlist',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                ),
-                const SizedBox(height: 8),
-                ...profile.savedDestinations.map(
-                  (dest) => ListTile(
-                    leading: const Icon(
-                      Icons.place_outlined,
-                      color: TropicaTheme.oceanTeal,
-                    ),
-                    title: Text(dest),
-                    subtitle: Text(
-                      'Matched to preferences: ${profile.preferences.join(", ")}',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ],
     );
   }

@@ -3,21 +3,25 @@ import 'package:intl/intl.dart';
 
 import '../models/itinerary_item.dart';
 import '../models/trip_summary.dart';
+import '../services/activity_search_service.dart';
 import '../services/auth_service.dart';
 import '../services/itinerary_service.dart';
 import '../theme/tropica_theme.dart';
+import 'activity_search_screen.dart';
 import 'add_edit_itinerary_item_screen.dart';
 
 class TripWorkspaceScreen extends StatefulWidget {
   final TripSummary trip;
   final AuthService authService;
   final ItineraryService itineraryService;
+  final ActivitySearchService activitySearchService;
 
   const TripWorkspaceScreen({
     super.key,
     required this.trip,
     required this.authService,
     required this.itineraryService,
+    required this.activitySearchService,
   });
 
   @override
@@ -32,7 +36,12 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 5, vsync: this);
+    _tabController = TabController(length: 5, vsync: this)
+      ..addListener(() {
+        if (mounted) {
+          setState(() {});
+        }
+      });
     _selectedDate = DateTime(
       widget.trip.startDate.year,
       widget.trip.startDate.month,
@@ -101,11 +110,12 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
             controller: _tabController,
             children: [
               _buildDatedItineraryTab(context, uid, canEdit),
-              _buildSectionPlaceholder(
-                title: 'Activity Search',
-                subtitle:
-                    'Filter activities by location, category, and budget with offline & stale-cache handling.',
-                icon: Icons.travel_explore,
+              ActivitySearchScreen(
+                searchService: widget.activitySearchService,
+                activeTrip: widget.trip,
+                itineraryService: widget.itineraryService,
+                actorUid: uid,
+                targetDate: _selectedDate,
               ),
               _buildSectionPlaceholder(
                 title: 'Trip Checklist',
@@ -122,7 +132,7 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
               _buildMembersOverview(context),
             ],
           ),
-          floatingActionButton: canEdit
+          floatingActionButton: (canEdit && _tabController.index == 0)
               ? FloatingActionButton.extended(
                   key: const Key('open_add_itinerary_item_button'),
                   onPressed: () => _openAddEditItineraryItem(),
