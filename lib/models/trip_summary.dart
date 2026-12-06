@@ -33,6 +33,34 @@ class TripSummary {
     return role == 'owner' || role == 'editor';
   }
 
+  bool isOwner(String uid) => uid.isNotEmpty && uid == ownerId;
+
+  TripSummary copyWith({
+    String? tripId,
+    String? title,
+    String? destination,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? ownerId,
+    List<String>? memberIds,
+    Map<String, String>? memberRoles,
+    double? groupBudget,
+    bool? isInvitation,
+  }) {
+    return TripSummary(
+      tripId: tripId ?? this.tripId,
+      title: title ?? this.title,
+      destination: destination ?? this.destination,
+      startDate: startDate ?? this.startDate,
+      endDate: endDate ?? this.endDate,
+      ownerId: ownerId ?? this.ownerId,
+      memberIds: memberIds ?? this.memberIds,
+      memberRoles: memberRoles ?? this.memberRoles,
+      groupBudget: groupBudget ?? this.groupBudget,
+      isInvitation: isInvitation ?? this.isInvitation,
+    );
+  }
+
   Map<String, dynamic> toMap() {
     return {
       'tripId': tripId,

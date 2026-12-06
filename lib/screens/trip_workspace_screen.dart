@@ -5,16 +5,21 @@ import '../models/itinerary_item.dart';
 import '../models/trip_summary.dart';
 import '../services/activity_search_service.dart';
 import '../services/auth_service.dart';
+import '../services/collaboration_service.dart';
 import '../services/itinerary_service.dart';
 import '../theme/tropica_theme.dart';
 import 'activity_search_screen.dart';
 import 'add_edit_itinerary_item_screen.dart';
+import 'members_invitations_screen.dart';
+import 'shared_packing_list_screen.dart';
+import 'trip_checklist_screen.dart';
 
 class TripWorkspaceScreen extends StatefulWidget {
   final TripSummary trip;
   final AuthService authService;
   final ItineraryService itineraryService;
   final ActivitySearchService activitySearchService;
+  final CollaborationService collaborationService;
 
   const TripWorkspaceScreen({
     super.key,
@@ -22,6 +27,7 @@ class TripWorkspaceScreen extends StatefulWidget {
     required this.authService,
     required this.itineraryService,
     required this.activitySearchService,
+    required this.collaborationService,
   });
 
   @override
@@ -72,16 +78,22 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
 
   @override
   Widget build(BuildContext context) {
-    final uid = widget.authService.currentProfile?.uid ?? 'uid-howard';
-    final role = widget.trip.roleFor(uid);
-    final canEdit = widget.trip.canEdit(uid);
-
     return ListenableBuilder(
-      listenable: widget.itineraryService,
+      listenable: Listenable.merge([
+        widget.itineraryService,
+        widget.authService,
+        widget.collaborationService,
+      ]),
       builder: (context, _) {
+        final activeTrip =
+            widget.authService.tripById(widget.trip.tripId) ?? widget.trip;
+        final uid = widget.authService.currentProfile?.uid ?? 'uid-howard';
+        final role = activeTrip.roleFor(uid);
+        final canEdit = activeTrip.canEdit(uid);
+
         return Scaffold(
           appBar: AppBar(
-            title: Text(widget.trip.title),
+            title: Text(activeTrip.title),
             actions: [
               Padding(
                 padding: const EdgeInsets.only(right: 12),
@@ -109,27 +121,28 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
           body: TabBarView(
             controller: _tabController,
             children: [
-              _buildDatedItineraryTab(context, uid, canEdit),
+              _buildDatedItineraryTab(context, activeTrip, uid, canEdit),
               ActivitySearchScreen(
                 searchService: widget.activitySearchService,
-                activeTrip: widget.trip,
+                activeTrip: activeTrip,
                 itineraryService: widget.itineraryService,
                 actorUid: uid,
                 targetDate: _selectedDate,
               ),
-              _buildSectionPlaceholder(
-                title: 'Trip Checklist',
-                subtitle:
-                    'Shared preparation tasks with member assignments and reset/restore support.',
-                icon: Icons.fact_check_outlined,
+              TripChecklistScreen(
+                trip: activeTrip,
+                authService: widget.authService,
+                collaborationService: widget.collaborationService,
               ),
-              _buildSectionPlaceholder(
-                title: 'Shared Packing List',
-                subtitle:
-                    'Per-item atomic packing check-offs with duplicate prevention.',
-                icon: Icons.luggage_outlined,
+              SharedPackingListScreen(
+                trip: activeTrip,
+                authService: widget.authService,
+                collaborationService: widget.collaborationService,
               ),
-              _buildMembersOverview(context),
+              MembersInvitationsScreen(
+                trip: activeTrip,
+                authService: widget.authService,
+              ),
             ],
           ),
           floatingActionButton: (canEdit && _tabController.index == 0)
@@ -147,21 +160,22 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
 
   Widget _buildDatedItineraryTab(
     BuildContext context,
+    TripSummary activeTrip,
     String actorUid,
     bool canEdit,
   ) {
-    final days = widget.itineraryService.tripDays(widget.trip);
+    final days = widget.itineraryService.tripDays(activeTrip);
     final chipFormat = DateFormat('MMM d');
     final dayItems = widget.itineraryService.itemsForTripAndDate(
-      widget.trip.tripId,
+      activeTrip.tripId,
       _selectedDate,
     );
     final overlaps = widget.itineraryService.detectOverlapsForDate(
-      widget.trip.tripId,
+      activeTrip.tripId,
       _selectedDate,
     );
     final overlappingIds = widget.itineraryService.overlappingItemIdsForDate(
-      widget.trip.tripId,
+      activeTrip.tripId,
       _selectedDate,
     );
 
@@ -270,7 +284,7 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
                   onReorderItem: (oldIndex, newIndex) {
                     if (!canEdit) return;
                     widget.itineraryService.reorderItemsForDate(
-                      trip: widget.trip,
+                      trip: activeTrip,
                       actorUid: actorUid,
                       date: _selectedDate,
                       oldIndex: oldIndex,
@@ -365,7 +379,7 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
                                     onPressed: () {
                                       widget.itineraryService
                                           .deleteItineraryItem(
-                                        trip: widget.trip,
+                                        trip: activeTrip,
                                         actorUid: actorUid,
                                         itemId: item.itemId,
                                       );
@@ -428,57 +442,6 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
                 ),
         ),
       ],
-    );
-  }
-
-  Widget _buildSectionPlaceholder({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-  }) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 48, color: TropicaTheme.oceanTeal),
-                const SizedBox(height: 12),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  subtitle,
-                  textAlign: TextAlign.center,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMembersOverview(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: widget.trip.memberRoles.entries.map((entry) {
-        return Card(
-          child: ListTile(
-            leading: const Icon(Icons.person_outline),
-            title: Text('Member ID: ${entry.key}'),
-            trailing: Chip(label: Text(entry.value.toUpperCase())),
-          ),
-        );
-      }).toList(),
     );
   }
 }
