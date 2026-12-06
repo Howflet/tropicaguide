@@ -6,6 +6,7 @@ import 'package:tropicaguide/models/activity_option.dart';
 import 'package:tropicaguide/models/trip_summary.dart';
 import 'package:tropicaguide/services/activity_search_service.dart';
 import 'package:tropicaguide/services/auth_service.dart';
+import 'package:tropicaguide/services/collaboration_service.dart';
 import 'package:tropicaguide/services/itinerary_service.dart';
 
 void main() {
@@ -531,6 +532,219 @@ void main() {
 
       expect(
         find.byKey(const Key('activity_added_to_trip_banner')),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group(
+      'Week 3 Part A — Role Enforcement, Reusable Checklists & Atomic Packing List Concurrency (TRO-U1)',
+      () {
+    final miamiTrip = TripSummary(
+      tripId: 'trip-miami-spring',
+      title: 'Miami Spring Break',
+      destination: 'Miami, FL',
+      startDate: DateTime(2026, 3, 14),
+      endDate: DateTime(2026, 3, 18),
+      ownerId: 'uid-howard',
+      memberIds: const ['uid-howard', 'uid-maya', 'uid-alex'],
+      memberRoles: const {
+        'uid-howard': 'owner',
+        'uid-maya': 'editor',
+        'uid-alex': 'viewer',
+      },
+      groupBudget: 1450.0,
+    );
+
+    test(
+        'Checklists support owner/editor assignments, reset/restore, and block viewer edits',
+        () async {
+      final service = CollaborationService();
+
+      // Add a new task assigned to Maya
+      final added = await service.addChecklistTask(
+        trip: miamiTrip,
+        actorUid: 'uid-howard',
+        label: 'Book Everglades shuttle van',
+        assigneeUid: 'uid-maya',
+        assigneeName: 'Maya Lin',
+      );
+      expect(added.assigneeName, equals('Maya Lin'));
+      expect(added.done, isFalse);
+
+      // Editor Maya can toggle her task to done
+      final toggled = await service.toggleChecklistTask(
+        trip: miamiTrip,
+        actorUid: 'uid-maya',
+        taskId: added.taskId,
+        targetDoneState: true,
+      );
+      expect(toggled.done, isTrue);
+
+      // Viewer Alex is blocked from editing the checklist
+      await expectLater(
+        () => service.toggleChecklistTask(
+          trip: miamiTrip,
+          actorUid: 'uid-alex',
+          taskId: added.taskId,
+          targetDoneState: false,
+        ),
+        throwsA(
+          isA<CollaborationException>()
+              .having((e) => e.code, 'code', 'permission-denied'),
+        ),
+      );
+
+      // Reset checklist for reuse and verify all items are unchecked
+      await service.resetChecklistCompletion(
+        trip: miamiTrip,
+        actorUid: 'uid-howard',
+      );
+      final afterReset = service.checklistForTrip(miamiTrip.tripId);
+      expect(afterReset.every((t) => !t.done), isTrue);
+      expect(service.hasChecklistBackup(miamiTrip.tripId), isTrue);
+
+      // Restore checklist from backup and verify prior completion states return
+      await service.restoreChecklistCompletion(
+        trip: miamiTrip,
+        actorUid: 'uid-howard',
+      );
+      final afterRestore = service.checklistForTrip(miamiTrip.tripId);
+      expect(afterRestore.where((t) => t.done).length, equals(2));
+    });
+
+    test(
+        'Shared packing list prevents duplicates and resolves simultaneous check-offs atomically (TRO-U1)',
+        () async {
+      final service = CollaborationService();
+
+      // Duplicate packing item (case-insensitive) is rejected
+      await expectLater(
+        () => service.addPackingItem(
+          trip: miamiTrip,
+          actorUid: 'uid-howard',
+          label: 'reef-safe sunscreen spf 50',
+          category: 'Beach Gear',
+        ),
+        throwsA(
+          isA<CollaborationException>()
+              .having((e) => e.code, 'code', 'duplicate-item'),
+        ),
+      );
+
+      // Two travelers (Howard and Maya) simultaneously check off "Waterproof Phone Pouch"
+      // against the exact same base snapshot version
+      final conflict = await service.simulateSimultaneousCheckOff(
+        trip: miamiTrip,
+        itemId: 'pack-miami-2',
+      );
+      expect(conflict.wasIdempotentNoOp, isTrue);
+      expect(
+        conflict.resolutionSummary,
+        contains('Applied once idempotently with zero duplicates'),
+      );
+
+      final items = service.packingListForTrip(miamiTrip.tripId);
+      final pouchMatches =
+          items.where((i) => i.itemId == 'pack-miami-2').toList();
+      expect(pouchMatches, hasLength(1));
+      expect(pouchMatches.first.packed, isTrue);
+
+      // Editing different packing items concurrently never overwrites sibling items
+      await service.setPackingItemStateAtomically(
+        trip: miamiTrip,
+        actorUid: 'uid-howard',
+        actorName: 'Howard Fletcher',
+        itemId: 'pack-miami-3',
+        desiredPacked: true,
+      );
+      await service.setPackingItemStateAtomically(
+        trip: miamiTrip,
+        actorUid: 'uid-maya',
+        actorName: 'Maya Lin',
+        itemId: 'pack-miami-4',
+        desiredPacked: true,
+      );
+      final updatedList = service.packingListForTrip(miamiTrip.tripId);
+      expect(
+        updatedList.firstWhere((i) => i.itemId == 'pack-miami-3').packed,
+        isTrue,
+      );
+      expect(
+        updatedList.firstWhere((i) => i.itemId == 'pack-miami-4').packed,
+        isTrue,
+      );
+    });
+
+    testWidgets(
+        'Checklist, Packing, and Members tabs enforce roles, reset/restore tasks, and resolve simultaneous check-offs',
+        (WidgetTester tester) async {
+      final authService = AuthService();
+      final itineraryService = ItineraryService();
+      final searchService = ActivitySearchService();
+      final collaborationService = CollaborationService();
+      await authService.signInWithEmailAndPassword(
+        email: 'howard@tropicaguide.app',
+        password: 'Tropica2026!',
+      );
+
+      await tester.pumpWidget(
+        TropicaGuideApp(
+          authService: authService,
+          itineraryService: itineraryService,
+          activitySearchService: searchService,
+          collaborationService: collaborationService,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Miami Spring Break'));
+      await tester.pumpAndSettle();
+
+      // 1. Open Checklist tab, reset tasks, and restore prior state
+      await tester.tap(find.text('Checklist'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('reset_checklist_button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('restore_checklist_button')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('restore_checklist_button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Restored prior checklist completion state.'),
+        findsOneWidget,
+      );
+
+      // 2. Open Packing tab and trigger simultaneous check-off test (TRO-U1)
+      await tester.tap(find.text('Packing'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('simulate_simultaneous_checkoff_button')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('packing_conflict_resolution_banner')),
+        findsOneWidget,
+      );
+
+      // 3. Open Members tab and invite a new collaborator
+      await tester.tap(find.text('Members'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('invite_member_email_input')),
+        'jordan@tropicaguide.app',
+      );
+      await tester.tap(find.byKey(const Key('send_trip_invite_button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('members_status_banner')),
         findsOneWidget,
       );
     });

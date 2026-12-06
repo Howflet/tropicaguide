@@ -20,6 +20,7 @@ class AuthService extends ChangeNotifier {
   final Map<String, String> _credentialsStore = {
     'howard@tropicaguide.app': 'Tropica2026!',
     'maya@tropicaguide.app': 'IslandTrip99!',
+    'alex@tropicaguide.app': 'TropicalView88!',
   };
 
   final Map<String, TravelerProfile> _profilesStore = {
@@ -43,6 +44,16 @@ class AuthService extends ChangeNotifier {
       maxDailyBudget: 130.0,
       travelPace: 'Packed',
     ),
+    'uid-alex': const TravelerProfile(
+      uid: 'uid-alex',
+      email: 'alex@tropicaguide.app',
+      displayName: 'Alex Rivera',
+      preferences: ['Sightseeing', 'Local Food'],
+      savedDestinations: ['Key West, FL'],
+      pendingTripInvites: [],
+      maxDailyBudget: 110.0,
+      travelPace: 'Relaxed',
+    ),
   };
 
   final List<TripSummary> _trips = [
@@ -53,8 +64,12 @@ class AuthService extends ChangeNotifier {
       startDate: DateTime(2026, 3, 14),
       endDate: DateTime(2026, 3, 18),
       ownerId: 'uid-howard',
-      memberIds: const ['uid-howard', 'uid-maya'],
-      memberRoles: const {'uid-howard': 'owner', 'uid-maya': 'editor'},
+      memberIds: const ['uid-howard', 'uid-maya', 'uid-alex'],
+      memberRoles: const {
+        'uid-howard': 'owner',
+        'uid-maya': 'editor',
+        'uid-alex': 'viewer',
+      },
       groupBudget: 1450.0,
     ),
     TripSummary(
@@ -91,6 +106,123 @@ class AuthService extends ChangeNotifier {
   bool get isAuthenticated => _currentProfile != null;
   String? get lastPasswordResetEmail => _lastPasswordResetEmail;
   List<TripSummary> get trips => List.unmodifiable(_trips);
+  Map<String, TravelerProfile> get profiles => Map.unmodifiable(_profilesStore);
+
+  TripSummary? tripById(String tripId) {
+    for (final trip in _trips) {
+      if (trip.tripId == tripId) return trip;
+    }
+    return null;
+  }
+
+  String displayNameForUid(String uid) {
+    return _profilesStore[uid]?.displayName ?? uid;
+  }
+
+  TripSummary inviteMemberToTrip({
+    required String tripId,
+    required String actorUid,
+    required String email,
+    required String role,
+  }) {
+    final emailErr = validateEmail(email);
+    if (emailErr != null) {
+      throw AuthException('invalid-email', emailErr);
+    }
+    final normalizedRole = role.trim().toLowerCase();
+    if (normalizedRole != 'editor' && normalizedRole != 'viewer') {
+      throw const AuthException(
+        'invalid-role',
+        'Invited member role must be editor or viewer.',
+      );
+    }
+
+    final tripIndex = _trips.indexWhere((t) => t.tripId == tripId);
+    if (tripIndex == -1) {
+      throw const AuthException('trip-not-found', 'Trip not found.');
+    }
+    final trip = _trips[tripIndex];
+    if (!trip.canEdit(actorUid)) {
+      throw const AuthException(
+        'permission-denied',
+        'Only trip owners and editors can invite new members.',
+      );
+    }
+
+    final normalizedEmail = email.trim().toLowerCase();
+    TravelerProfile? targetProfile;
+    for (final profile in _profilesStore.values) {
+      if (profile.email.toLowerCase() == normalizedEmail) {
+        targetProfile = profile;
+        break;
+      }
+    }
+
+    if (targetProfile == null) {
+      final newUid = 'uid-${normalizedEmail.split('@').first}';
+      targetProfile = TravelerProfile(
+        uid: newUid,
+        email: normalizedEmail,
+        displayName: normalizedEmail.split('@').first,
+        preferences: const ['Beach & Water'],
+      );
+      _profilesStore[newUid] = targetProfile;
+    }
+
+    final nextMembers = List<String>.from(trip.memberIds);
+    if (!nextMembers.contains(targetProfile.uid)) {
+      nextMembers.add(targetProfile.uid);
+    }
+    final nextRoles = Map<String, String>.from(trip.memberRoles);
+    nextRoles[targetProfile.uid] = normalizedRole;
+
+    final updatedTrip = trip.copyWith(
+      memberIds: nextMembers,
+      memberRoles: nextRoles,
+    );
+    _trips[tripIndex] = updatedTrip;
+    notifyListeners();
+    return updatedTrip;
+  }
+
+  TripSummary updateTripMemberRole({
+    required String tripId,
+    required String actorUid,
+    required String targetUid,
+    required String newRole,
+  }) {
+    final tripIndex = _trips.indexWhere((t) => t.tripId == tripId);
+    if (tripIndex == -1) {
+      throw const AuthException('trip-not-found', 'Trip not found.');
+    }
+    final trip = _trips[tripIndex];
+    if (!trip.isOwner(actorUid)) {
+      throw const AuthException(
+        'permission-denied',
+        'Only the trip owner can change member roles.',
+      );
+    }
+    if (targetUid == trip.ownerId) {
+      throw const AuthException(
+        'cannot-demote-owner',
+        'The trip owner role cannot be reassigned.',
+      );
+    }
+    final normalizedRole = newRole.trim().toLowerCase();
+    if (normalizedRole != 'editor' && normalizedRole != 'viewer') {
+      throw const AuthException(
+        'invalid-role',
+        'Role must be editor or viewer.',
+      );
+    }
+
+    final nextRoles = Map<String, String>.from(trip.memberRoles);
+    nextRoles[targetUid] = normalizedRole;
+    final updatedTrip = trip.copyWith(memberRoles: nextRoles);
+    _trips[tripIndex] = updatedTrip;
+    notifyListeners();
+    return updatedTrip;
+  }
 
   static String? validateEmail(String? email) {
     final trimmed = (email ?? '').trim();
