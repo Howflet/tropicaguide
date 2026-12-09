@@ -4,8 +4,10 @@ import 'package:intl/intl.dart';
 import '../models/trip_summary.dart';
 import '../services/activity_search_service.dart';
 import '../services/auth_service.dart';
+import '../services/cloud_messaging_service.dart';
 import '../services/collaboration_service.dart';
 import '../services/itinerary_service.dart';
+import '../services/recommendation_service.dart';
 import '../theme/tropica_theme.dart';
 import 'activity_search_screen.dart';
 import 'profile_preferences_screen.dart';
@@ -16,6 +18,8 @@ class HomeTripsScreen extends StatefulWidget {
   final ItineraryService itineraryService;
   final ActivitySearchService activitySearchService;
   final CollaborationService collaborationService;
+  final RecommendationService recommendationService;
+  final CloudMessagingService cloudMessagingService;
 
   const HomeTripsScreen({
     super.key,
@@ -23,6 +27,8 @@ class HomeTripsScreen extends StatefulWidget {
     required this.itineraryService,
     required this.activitySearchService,
     required this.collaborationService,
+    required this.recommendationService,
+    required this.cloudMessagingService,
   });
 
   @override
@@ -42,6 +48,8 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
           itineraryService: widget.itineraryService,
           activitySearchService: widget.activitySearchService,
           collaborationService: widget.collaborationService,
+          recommendationService: widget.recommendationService,
+          cloudMessagingService: widget.cloudMessagingService,
         ),
       ),
     );

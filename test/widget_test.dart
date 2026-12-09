@@ -6,8 +6,10 @@ import 'package:tropicaguide/models/activity_option.dart';
 import 'package:tropicaguide/models/trip_summary.dart';
 import 'package:tropicaguide/services/activity_search_service.dart';
 import 'package:tropicaguide/services/auth_service.dart';
+import 'package:tropicaguide/services/cloud_messaging_service.dart';
 import 'package:tropicaguide/services/collaboration_service.dart';
 import 'package:tropicaguide/services/itinerary_service.dart';
+import 'package:tropicaguide/services/recommendation_service.dart';
 
 void main() {
   setUp(() {
@@ -312,9 +314,16 @@ void main() {
       await tester.tap(saveBtn);
       await tester.pumpAndSettle();
 
-      await tester.drag(
-        find.byKey(const Key('itinerary_reorderable_list')),
-        const Offset(0, -250),
+      final itineraryScrollable = find
+          .descendant(
+            of: find.byKey(const Key('itinerary_reorderable_list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Perez Art Museum Evening Tour'),
+        180,
+        scrollable: itineraryScrollable,
       );
       await tester.pumpAndSettle();
       expect(find.text('Perez Art Museum Evening Tour'), findsOneWidget);
@@ -745,6 +754,161 @@ void main() {
 
       expect(
         find.byKey(const Key('members_status_banner')),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group(
+      'Week 3 Part B — Schedule & Packing Recommendations, Baseline Evaluation (TRO-U2), Cloud Functions & FCM Deep Links',
+      () {
+    test(
+        'Evaluates all 3 fixed scenarios (Tight Budget, Packed Schedule, Conflicting Preferences) against rule-based baseline and verifies fallback mode',
+        () {
+      final recService = RecommendationService();
+      final reports = recService.runAllFixedScenarios();
+      expect(reports, hasLength(3));
+
+      // Scenario 1: Tight Budget ($45 cap)
+      final tightBudget = reports[0];
+      expect(tightBudget.enginePreferenceCoverage, equals(1.0));
+      expect(tightBudget.engineFeasibilityRate, equals(1.0));
+      expect(tightBudget.baselinePreferenceCoverage, lessThan(1.0));
+      expect(tightBudget.baselineFeasibilityRate, lessThan(1.0));
+
+      // Scenario 2: Packed Schedule (overlap resolution)
+      final packedSchedule = reports[1];
+      expect(packedSchedule.enginePreferenceCoverage, equals(1.0));
+      expect(packedSchedule.engineFeasibilityRate, equals(1.0));
+      expect(packedSchedule.baselineFeasibilityRate, equals(0.0));
+
+      // Scenario 3: Conflicting Member Preferences
+      final conflictingPrefs = reports[2];
+      expect(conflictingPrefs.enginePreferenceCoverage, equals(1.0));
+      expect(conflictingPrefs.engineFeasibilityRate, equals(1.0));
+      expect(conflictingPrefs.baselinePreferenceCoverage, equals(0.5));
+      expect(conflictingPrefs.baselineFeasibilityRate, closeTo(2 / 3, 0.01));
+
+      // Verify missing-data / offline fallback returns rule-based shortlist labeled generic
+      final fallbackReport = recService.runFixedScenarioEvaluation(
+        RecommendationService.scenarioTightBudget,
+        forceFallback: true,
+      );
+      expect(fallbackReport.usedFallback, isTrue);
+      expect(
+        fallbackReport.constraintEngineSuggestions.every(
+          (s) => s.isGenericFallback,
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+        'Cloud Functions triggers and FCM topic push notifications deduplicate repeated deliveries and deep-link to target tab',
+        () async {
+      final fcmService = CloudMessagingService();
+      await fcmService.subscribeToTripTopic('trip-miami-spring');
+      expect(
+        fcmService.subscribedTopics,
+        contains('trip_trip-miami-spring_alerts'),
+      );
+
+      final event = fcmService.triggerInvitationCloudFunction(
+        tripId: 'trip-miami-spring',
+        tripTitle: 'Miami Spring Break',
+        invitedEmail: 'maya@tropicaguide.app',
+        assignedRole: 'editor',
+      );
+      expect(event.targetTabName, equals('Members'));
+      expect(fcmService.activeDeepLinkEvent?.notificationId, event.notificationId);
+
+      // Duplicate delivery of the same notification ID is suppressed idempotently
+      final duplicateAccepted = fcmService.deliverPushNotification(event);
+      expect(duplicateAccepted, isFalse);
+
+      // Marking notification handled clears active deep link banner
+      fcmService.markNotificationHandled(event.notificationId);
+      expect(fcmService.activeDeepLinkEvent, isNull);
+    });
+
+    testWidgets(
+        'Trip workspace opens Recommendation Evaluation Sheet (TRO-U2), toggles fallback, and deep-links from FCM alert banner to Members tab',
+        (WidgetTester tester) async {
+      final authService = AuthService();
+      final itineraryService = ItineraryService();
+      final searchService = ActivitySearchService();
+      final collaborationService = CollaborationService();
+      final recommendationService = RecommendationService();
+      final messagingService = CloudMessagingService();
+
+      await authService.signInWithEmailAndPassword(
+        email: 'howard@tropicaguide.app',
+        password: 'Tropica2026!',
+      );
+
+      await tester.pumpWidget(
+        TropicaGuideApp(
+          authService: authService,
+          itineraryService: itineraryService,
+          activitySearchService: searchService,
+          collaborationService: collaborationService,
+          recommendationService: recommendationService,
+          cloudMessagingService: messagingService,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Miami Spring Break'));
+      await tester.pumpAndSettle();
+
+      // 1. Open Recommendation Evaluation Sheet from the Schedule & Packing Adjustment Card
+      expect(
+        find.byKey(const Key('schedule_adjustment_recommendation_card')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const Key('open_recommendation_evaluation_button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('metrics_comparison_card')), findsOneWidget);
+
+      // Switch to Scenario 3 (Conflicting Preferences)
+      await tester.tap(
+        find.byKey(const Key('scenario_chip_conflicting_prefs')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Scenario 3: Conflicting Member Preferences'),
+        findsOneWidget,
+      );
+
+      // Toggle Missing-Data Fallback switch and verify fallback banner
+      await tester.tap(find.byKey(const Key('toggle_fallback_mode_switch')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('recommendation_fallback_banner')),
+        findsOneWidget,
+      );
+
+      // Close sheet
+      await tester.tap(
+        find.byKey(const Key('close_recommendation_sheet_button')),
+      );
+      await tester.pumpAndSettle();
+
+      // 2. Trigger Cloud Function invitation FCM push notification and follow deep link to Members tab
+      await tester.tap(
+        find.byKey(const Key('trigger_fcm_cloud_function_button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('fcm_deep_link_banner')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('fcm_deep_link_open_button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Invite Trip Collaborators & Role Controls'),
         findsOneWidget,
       );
     });
