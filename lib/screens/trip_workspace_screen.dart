@@ -5,12 +5,15 @@ import '../models/itinerary_item.dart';
 import '../models/trip_summary.dart';
 import '../services/activity_search_service.dart';
 import '../services/auth_service.dart';
+import '../services/cloud_messaging_service.dart';
 import '../services/collaboration_service.dart';
 import '../services/itinerary_service.dart';
+import '../services/recommendation_service.dart';
 import '../theme/tropica_theme.dart';
 import 'activity_search_screen.dart';
 import 'add_edit_itinerary_item_screen.dart';
 import 'members_invitations_screen.dart';
+import 'recommendation_evaluation_sheet.dart';
 import 'shared_packing_list_screen.dart';
 import 'trip_checklist_screen.dart';
 
@@ -20,6 +23,8 @@ class TripWorkspaceScreen extends StatefulWidget {
   final ItineraryService itineraryService;
   final ActivitySearchService activitySearchService;
   final CollaborationService collaborationService;
+  final RecommendationService recommendationService;
+  final CloudMessagingService cloudMessagingService;
 
   const TripWorkspaceScreen({
     super.key,
@@ -28,6 +33,8 @@ class TripWorkspaceScreen extends StatefulWidget {
     required this.itineraryService,
     required this.activitySearchService,
     required this.collaborationService,
+    required this.recommendationService,
+    required this.cloudMessagingService,
   });
 
   @override
@@ -76,6 +83,35 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
     );
   }
 
+  void _openRecommendationEvaluationSheet(TripSummary activeTrip) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => RecommendationEvaluationSheet(
+        trip: activeTrip,
+        authService: widget.authService,
+        itineraryService: widget.itineraryService,
+        activitySearchService: widget.activitySearchService,
+        collaborationService: widget.collaborationService,
+        recommendationService: widget.recommendationService,
+      ),
+    );
+  }
+
+  void _handleDeepLinkNavigation(String targetTabName, String notificationId) {
+    final tabMap = <String, int>{
+      'Itinerary': 0,
+      'Search': 1,
+      'Checklist': 2,
+      'Packing': 3,
+      'Members': 4,
+    };
+    final index = tabMap[targetTabName] ?? 0;
+    _tabController.animateTo(index);
+    widget.cloudMessagingService.markNotificationHandled(notificationId);
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -83,6 +119,8 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
         widget.itineraryService,
         widget.authService,
         widget.collaborationService,
+        widget.recommendationService,
+        widget.cloudMessagingService,
       ]),
       builder: (context, _) {
         final activeTrip =
@@ -90,11 +128,25 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
         final uid = widget.authService.currentProfile?.uid ?? 'uid-howard';
         final role = activeTrip.roleFor(uid);
         final canEdit = activeTrip.canEdit(uid);
+        final activeAlert = widget.cloudMessagingService.activeDeepLinkEvent;
 
         return Scaffold(
           appBar: AppBar(
             title: Text(activeTrip.title),
             actions: [
+              IconButton(
+                key: const Key('trigger_fcm_cloud_function_button'),
+                tooltip: 'Run Cloud Function & Send FCM Alert',
+                onPressed: () {
+                  widget.cloudMessagingService.triggerInvitationCloudFunction(
+                    tripId: activeTrip.tripId,
+                    tripTitle: activeTrip.title,
+                    invitedEmail: 'maya@tropicaguide.app',
+                    assignedRole: 'editor',
+                  );
+                },
+                icon: const Icon(Icons.notifications_active_outlined),
+              ),
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: Chip(
@@ -118,30 +170,89 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
               ],
             ),
           ),
-          body: TabBarView(
-            controller: _tabController,
+          body: Column(
             children: [
-              _buildDatedItineraryTab(context, activeTrip, uid, canEdit),
-              ActivitySearchScreen(
-                searchService: widget.activitySearchService,
-                activeTrip: activeTrip,
-                itineraryService: widget.itineraryService,
-                actorUid: uid,
-                targetDate: _selectedDate,
-              ),
-              TripChecklistScreen(
-                trip: activeTrip,
-                authService: widget.authService,
-                collaborationService: widget.collaborationService,
-              ),
-              SharedPackingListScreen(
-                trip: activeTrip,
-                authService: widget.authService,
-                collaborationService: widget.collaborationService,
-              ),
-              MembersInvitationsScreen(
-                trip: activeTrip,
-                authService: widget.authService,
+              if (activeAlert != null &&
+                  activeAlert.targetTripId == activeTrip.tripId &&
+                  !activeAlert.handled)
+                Container(
+                  key: const Key('fcm_deep_link_banner'),
+                  margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.indigo.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.indigo.shade300),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.notifications_active,
+                        color: Colors.indigo.shade800,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'FCM Topic (${activeAlert.topic}): ${activeAlert.title}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: Colors.indigo.shade900,
+                              ),
+                            ),
+                            Text(
+                              activeAlert.body,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.indigo.shade800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        key: const Key('fcm_deep_link_open_button'),
+                        onPressed: () => _handleDeepLinkNavigation(
+                          activeAlert.targetTabName,
+                          activeAlert.notificationId,
+                        ),
+                        child: Text('Open ${activeAlert.targetTabName}'),
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildDatedItineraryTab(context, activeTrip, uid, canEdit),
+                    ActivitySearchScreen(
+                      searchService: widget.activitySearchService,
+                      activeTrip: activeTrip,
+                      itineraryService: widget.itineraryService,
+                      actorUid: uid,
+                      targetDate: _selectedDate,
+                    ),
+                    TripChecklistScreen(
+                      trip: activeTrip,
+                      authService: widget.authService,
+                      collaborationService: widget.collaborationService,
+                    ),
+                    SharedPackingListScreen(
+                      trip: activeTrip,
+                      authService: widget.authService,
+                      collaborationService: widget.collaborationService,
+                    ),
+                    MembersInvitationsScreen(
+                      trip: activeTrip,
+                      authService: widget.authService,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -266,6 +377,55 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
               ],
             ),
           ),
+        Container(
+          key: const Key('schedule_adjustment_recommendation_card'),
+          margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: TropicaTheme.oceanTeal.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: TropicaTheme.oceanTeal.withValues(alpha: 0.4),
+            ),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.tune_rounded,
+                color: TropicaTheme.oceanTeal,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Schedule & Packing Adjustment Card',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                    Text(
+                      'Compare constraint-ranked itinerary & packing suggestions against the rule-based shortlist baseline across 3 test scenarios.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.blueGrey.shade800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                key: const Key('open_recommendation_evaluation_button'),
+                onPressed: () =>
+                    _openRecommendationEvaluationSheet(activeTrip),
+                child: const Text('Evaluate'),
+              ),
+            ],
+          ),
+        ),
         Expanded(
           child: dayItems.isEmpty
               ? Center(

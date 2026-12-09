@@ -6,8 +6,10 @@ import 'screens/home_trips_screen.dart';
 import 'screens/welcome_sign_in_screen.dart';
 import 'services/activity_search_service.dart';
 import 'services/auth_service.dart';
+import 'services/cloud_messaging_service.dart';
 import 'services/collaboration_service.dart';
 import 'services/itinerary_service.dart';
+import 'services/recommendation_service.dart';
 import 'theme/tropica_theme.dart';
 
 Future<void> main() async {
@@ -31,6 +33,8 @@ Future<void> main() async {
       itineraryService: itineraryService,
       activitySearchService: activitySearchService,
       collaborationService: collaborationService,
+      recommendationService: RecommendationService(),
+      cloudMessagingService: CloudMessagingService(),
     ),
   );
 }
@@ -40,6 +44,8 @@ class TropicaGuideApp extends StatelessWidget {
   final ItineraryService? itineraryService;
   final ActivitySearchService? activitySearchService;
   final CollaborationService? collaborationService;
+  final RecommendationService? recommendationService;
+  final CloudMessagingService? cloudMessagingService;
 
   const TropicaGuideApp({
     super.key,
@@ -47,6 +53,8 @@ class TropicaGuideApp extends StatelessWidget {
     this.itineraryService,
     this.activitySearchService,
     this.collaborationService,
+    this.recommendationService,
+    this.cloudMessagingService,
   });
 
   @override
@@ -56,6 +64,10 @@ class TropicaGuideApp extends StatelessWidget {
         activitySearchService ?? ActivitySearchService();
     final activeCollaborationService =
         collaborationService ?? CollaborationService();
+    final activeRecommendationService =
+        recommendationService ?? RecommendationService();
+    final activeMessagingService =
+        cloudMessagingService ?? CloudMessagingService();
 
     return MaterialApp(
       title: 'TropicaGuide',
@@ -70,6 +82,8 @@ class TropicaGuideApp extends StatelessWidget {
               itineraryService: activeItineraryService,
               activitySearchService: activeSearchService,
               collaborationService: activeCollaborationService,
+              recommendationService: activeRecommendationService,
+              cloudMessagingService: activeMessagingService,
             );
           }
           return WelcomeSignInScreen(authService: authService);
