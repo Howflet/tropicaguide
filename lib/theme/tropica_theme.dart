@@ -7,11 +7,18 @@ class TropicaTheme {
   static const Color coralAccent = Color(0xFFE29578);
   static const Color sunsetAmber = Color(0xFFFFDDD2);
   static const Color deepNavy = Color(0xFF0F293A);
+  static const Color sunsetCoralPrimary = Color(0xFFB5442A);
+  static const Color sunsetWarmCream = Color(0xFFFFF8F3);
 
-  static ThemeData light() {
+  static ThemeData light({bool seasonalSunsetPalette = false}) {
+    final primaryColor =
+        seasonalSunsetPalette ? sunsetCoralPrimary : oceanTeal;
+    final backgroundColor =
+        seasonalSunsetPalette ? sunsetWarmCream : sandCream;
+
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: oceanTeal,
-      primary: oceanTeal,
+      seedColor: primaryColor,
+      primary: primaryColor,
       secondary: coralAccent,
       tertiary: lagoonMint,
       surface: Colors.white,
@@ -21,9 +28,9 @@ class TropicaTheme {
     return ThemeData(
       useMaterial3: true,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: sandCream,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: oceanTeal,
+      scaffoldBackgroundColor: backgroundColor,
+      appBarTheme: AppBarTheme(
+        backgroundColor: primaryColor,
         foregroundColor: Colors.white,
         elevation: 0,
         centerTitle: false,
@@ -54,12 +61,12 @@ class TropicaTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: oceanTeal, width: 2),
+          borderSide: BorderSide(color: primaryColor, width: 2),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: oceanTeal,
+          backgroundColor: primaryColor,
           foregroundColor: Colors.white,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           shape: RoundedRectangleBorder(
@@ -68,7 +75,7 @@ class TropicaTheme {
         ),
       ),
       chipTheme: ChipThemeData(
-        selectedColor: oceanTeal.withValues(alpha: 0.16),
+        selectedColor: primaryColor.withValues(alpha: 0.16),
         backgroundColor: Colors.white,
         side: BorderSide(color: lagoonMint.withValues(alpha: 0.7)),
         shape: RoundedRectangleBorder(

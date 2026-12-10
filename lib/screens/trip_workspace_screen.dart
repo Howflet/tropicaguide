@@ -8,6 +8,7 @@ import '../services/auth_service.dart';
 import '../services/cloud_messaging_service.dart';
 import '../services/collaboration_service.dart';
 import '../services/itinerary_service.dart';
+import '../services/observability_service.dart';
 import '../services/recommendation_service.dart';
 import '../theme/tropica_theme.dart';
 import 'activity_search_screen.dart';
@@ -25,6 +26,7 @@ class TripWorkspaceScreen extends StatefulWidget {
   final CollaborationService collaborationService;
   final RecommendationService recommendationService;
   final CloudMessagingService cloudMessagingService;
+  final ObservabilityService observabilityService;
 
   const TripWorkspaceScreen({
     super.key,
@@ -35,6 +37,7 @@ class TripWorkspaceScreen extends StatefulWidget {
     required this.collaborationService,
     required this.recommendationService,
     required this.cloudMessagingService,
+    required this.observabilityService,
   });
 
   @override
@@ -84,6 +87,13 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
   }
 
   void _openRecommendationEvaluationSheet(TripSummary activeTrip) {
+    widget.observabilityService.logAnalyticsEvent(
+      name: 'recommendation_evaluated',
+      parameters: {
+        'trip_id': activeTrip.tripId,
+        'scenario_id': widget.recommendationService.selectedScenarioId,
+      },
+    );
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -443,6 +453,14 @@ class _TripWorkspaceScreenState extends State<TripWorkspaceScreen>
                   itemCount: dayItems.length,
                   onReorderItem: (oldIndex, newIndex) {
                     if (!canEdit) return;
+                    widget.observabilityService.logAnalyticsEvent(
+                      name: 'itinerary_reordered',
+                      parameters: {
+                        'trip_id': activeTrip.tripId,
+                        'old_index': oldIndex,
+                        'new_index': newIndex,
+                      },
+                    );
                     widget.itineraryService.reorderItemsForDate(
                       trip: activeTrip,
                       actorUid: actorUid,

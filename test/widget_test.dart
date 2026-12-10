@@ -9,7 +9,9 @@ import 'package:tropicaguide/services/auth_service.dart';
 import 'package:tropicaguide/services/cloud_messaging_service.dart';
 import 'package:tropicaguide/services/collaboration_service.dart';
 import 'package:tropicaguide/services/itinerary_service.dart';
+import 'package:tropicaguide/services/observability_service.dart';
 import 'package:tropicaguide/services/recommendation_service.dart';
+import 'package:tropicaguide/theme/tropica_theme.dart';
 
 void main() {
   setUp(() {
@@ -911,6 +913,140 @@ void main() {
         find.text('Invite Trip Collaborators & Role Controls'),
         findsOneWidget,
       );
+    });
+  });
+
+  group(
+      'Week 4 Part A — Remote Config, Analytics, Crashlytics & Full Verification Suite',
+      () {
+    test(
+        'Remote Config flags toggle seasonal theme and packing badges while recording Analytics funnel events',
+        () async {
+      final observability = ObservabilityService();
+      expect(observability.seasonalSunsetThemeEnabled, isFalse);
+      expect(observability.gamifiedPackingBadgesEnabled, isTrue);
+
+      await observability.toggleSeasonalSunsetTheme(true);
+      expect(observability.seasonalSunsetThemeEnabled, isTrue);
+      expect(
+        observability.seasonalBannerTitle,
+        contains('Sunset Coral Seasonal Palette Active'),
+      );
+
+      await observability.toggleGamifiedPackingBadges(false);
+      expect(observability.gamifiedPackingBadgesEnabled, isFalse);
+
+      final toggleEvents = observability.analyticsEvents
+          .where((e) => e.eventName == 'remote_config_toggled')
+          .toList();
+      expect(toggleEvents, hasLength(2));
+      expect(observability.funnelCounts['remote_config_toggled'], equals(2));
+
+      final logged = await observability.logAnalyticsEvent(
+        name: 'activity_filtered',
+        parameters: const {'category': 'Local Food', 'max_budget': 40},
+      );
+      expect(logged.eventName, equals('activity_filtered'));
+      expect(
+        observability.funnelCounts['activity_filtered'],
+        equals(2),
+      );
+    });
+
+    test(
+        'Crashlytics captures a forced test crash with symbolicated stack frames and logs the incident',
+        () async {
+      final observability = ObservabilityService();
+      expect(observability.crashIncidents, isEmpty);
+
+      final incident = await observability.triggerTestCrashReport();
+      expect(incident.exceptionType, equals('StateError'));
+      expect(incident.stackFrameSummary, contains('observability_service.dart'));
+      expect(incident.isFatal, isFalse);
+      expect(observability.crashIncidents, hasLength(1));
+      expect(
+        observability.analyticsEvents.first.eventName,
+        equals('crashlytics_test_triggered'),
+      );
+
+      final fatalIncident =
+          await observability.triggerTestCrashReport(fatalSimulation: true);
+      expect(fatalIncident.isFatal, isTrue);
+      expect(observability.crashIncidents, hasLength(2));
+    });
+
+    testWidgets(
+        'Live Remote Config toggle switches seasonal theme and forced Crashlytics report appears in the Profile console',
+        (WidgetTester tester) async {
+      final authService = AuthService();
+      final observability = ObservabilityService();
+      await authService.signInWithEmailAndPassword(
+        email: 'howard@tropicaguide.app',
+        password: 'Tropica2026!',
+      );
+
+      await tester.pumpWidget(
+        TropicaGuideApp(
+          authService: authService,
+          observabilityService: observability,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      MaterialApp app = tester.widget(find.byType(MaterialApp));
+      expect(app.theme!.colorScheme.primary, equals(TropicaTheme.oceanTeal));
+
+      // Open Profile tab and scroll to the observability console
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+
+      final profileScrollable = find
+          .descendant(
+            of: find.byKey(const Key('profile_preferences_scroll_list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+
+      final themeSwitch =
+          find.byKey(const Key('remote_config_seasonal_theme_switch'));
+      await tester.scrollUntilVisible(
+        themeSwitch,
+        200,
+        scrollable: profileScrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(themeSwitch);
+      await tester.pumpAndSettle();
+
+      app = tester.widget(find.byType(MaterialApp));
+      expect(
+        app.theme!.colorScheme.primary,
+        equals(TropicaTheme.sunsetCoralPrimary),
+      );
+
+      // Verify the seasonal banner appears back on the Trips tab
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('seasonal_sunset_banner')), findsOneWidget);
+
+      // Return to Profile and force a Crashlytics test crash
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+      final crashButton = find.byKey(const Key('force_test_crash_button'));
+      await tester.scrollUntilVisible(
+        crashButton,
+        200,
+        scrollable: profileScrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(crashButton);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('crashlytics_captured_incident_card')),
+        findsOneWidget,
+      );
+      expect(observability.crashIncidents, hasLength(1));
     });
   });
 }
