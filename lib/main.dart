@@ -9,6 +9,7 @@ import 'services/auth_service.dart';
 import 'services/cloud_messaging_service.dart';
 import 'services/collaboration_service.dart';
 import 'services/itinerary_service.dart';
+import 'services/observability_service.dart';
 import 'services/recommendation_service.dart';
 import 'theme/tropica_theme.dart';
 
@@ -27,6 +28,8 @@ Future<void> main() async {
   await activitySearchService.loadCatalogFromCache();
   final collaborationService = CollaborationService();
   await collaborationService.loadFromLocalCache();
+  final observabilityService = ObservabilityService();
+  await observabilityService.initializeRemoteConfig();
   runApp(
     TropicaGuideApp(
       authService: AuthService(),
@@ -35,6 +38,7 @@ Future<void> main() async {
       collaborationService: collaborationService,
       recommendationService: RecommendationService(),
       cloudMessagingService: CloudMessagingService(),
+      observabilityService: observabilityService,
     ),
   );
 }
@@ -46,6 +50,7 @@ class TropicaGuideApp extends StatelessWidget {
   final CollaborationService? collaborationService;
   final RecommendationService? recommendationService;
   final CloudMessagingService? cloudMessagingService;
+  final ObservabilityService? observabilityService;
 
   const TropicaGuideApp({
     super.key,
@@ -55,6 +60,7 @@ class TropicaGuideApp extends StatelessWidget {
     this.collaborationService,
     this.recommendationService,
     this.cloudMessagingService,
+    this.observabilityService,
   });
 
   @override
@@ -68,27 +74,38 @@ class TropicaGuideApp extends StatelessWidget {
         recommendationService ?? RecommendationService();
     final activeMessagingService =
         cloudMessagingService ?? CloudMessagingService();
+    final activeObservabilityService =
+        observabilityService ?? ObservabilityService();
 
-    return MaterialApp(
-      title: 'TropicaGuide',
-      debugShowCheckedModeBanner: false,
-      theme: TropicaTheme.light(),
-      home: ListenableBuilder(
-        listenable: authService,
-        builder: (context, _) {
-          if (authService.isAuthenticated) {
-            return HomeTripsScreen(
-              authService: authService,
-              itineraryService: activeItineraryService,
-              activitySearchService: activeSearchService,
-              collaborationService: activeCollaborationService,
-              recommendationService: activeRecommendationService,
-              cloudMessagingService: activeMessagingService,
-            );
-          }
-          return WelcomeSignInScreen(authService: authService);
-        },
-      ),
+    return ListenableBuilder(
+      listenable: activeObservabilityService,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'TropicaGuide',
+          debugShowCheckedModeBanner: false,
+          theme: TropicaTheme.light(
+            seasonalSunsetPalette:
+                activeObservabilityService.seasonalSunsetThemeEnabled,
+          ),
+          home: ListenableBuilder(
+            listenable: authService,
+            builder: (context, _) {
+              if (authService.isAuthenticated) {
+                return HomeTripsScreen(
+                  authService: authService,
+                  itineraryService: activeItineraryService,
+                  activitySearchService: activeSearchService,
+                  collaborationService: activeCollaborationService,
+                  recommendationService: activeRecommendationService,
+                  cloudMessagingService: activeMessagingService,
+                  observabilityService: activeObservabilityService,
+                );
+              }
+              return WelcomeSignInScreen(authService: authService);
+            },
+          ),
+        );
+      },
     );
   }
 }

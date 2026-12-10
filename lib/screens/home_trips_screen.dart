@@ -7,6 +7,7 @@ import '../services/auth_service.dart';
 import '../services/cloud_messaging_service.dart';
 import '../services/collaboration_service.dart';
 import '../services/itinerary_service.dart';
+import '../services/observability_service.dart';
 import '../services/recommendation_service.dart';
 import '../theme/tropica_theme.dart';
 import 'activity_search_screen.dart';
@@ -20,6 +21,7 @@ class HomeTripsScreen extends StatefulWidget {
   final CollaborationService collaborationService;
   final RecommendationService recommendationService;
   final CloudMessagingService cloudMessagingService;
+  final ObservabilityService observabilityService;
 
   const HomeTripsScreen({
     super.key,
@@ -29,6 +31,7 @@ class HomeTripsScreen extends StatefulWidget {
     required this.collaborationService,
     required this.recommendationService,
     required this.cloudMessagingService,
+    required this.observabilityService,
   });
 
   @override
@@ -40,6 +43,13 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
   String _searchQuery = '';
 
   void _openTripDetail(TripSummary trip) {
+    widget.observabilityService.logAnalyticsEvent(
+      name: 'trip_opened',
+      parameters: {
+        'trip_id': trip.tripId,
+        'destination': trip.destination,
+      },
+    );
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => TripWorkspaceScreen(
@@ -50,6 +60,7 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
           collaborationService: widget.collaborationService,
           recommendationService: widget.recommendationService,
           cloudMessagingService: widget.cloudMessagingService,
+          observabilityService: widget.observabilityService,
         ),
       ),
     );
@@ -186,7 +197,10 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
                 searchService: widget.activitySearchService,
                 initialLocationQuery: '',
               ),
-              ProfilePreferencesScreen(authService: widget.authService),
+              ProfilePreferencesScreen(
+                authService: widget.authService,
+                observabilityService: widget.observabilityService,
+              ),
             ],
           ),
           bottomNavigationBar: NavigationBar(
@@ -227,6 +241,36 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (widget.observabilityService.seasonalSunsetThemeEnabled) ...[
+          Container(
+            key: const Key('seasonal_sunset_banner'),
+            padding: const EdgeInsets.all(12),
+            margin: const EdgeInsets.only(bottom: 12),
+            decoration: BoxDecoration(
+              color: TropicaTheme.sunsetAmber,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: TropicaTheme.sunsetCoralPrimary),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.wb_twilight,
+                  color: TropicaTheme.sunsetCoralPrimary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    widget.observabilityService.seasonalBannerTitle,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: TropicaTheme.sunsetCoralPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         TextField(
           key: const Key('trip_search_input'),
           onChanged: (value) => setState(() => _searchQuery = value),
