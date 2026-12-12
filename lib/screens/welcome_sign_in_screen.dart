@@ -187,7 +187,17 @@ class _WelcomeSignInScreenState extends State<WelcomeSignInScreen> {
                   const SizedBox(height: 10),
                   OutlinedButton.icon(
                     key: const Key('google_sign_in_button'),
-                    onPressed: () => widget.authService.signInWithGoogle(),
+                    onPressed: () async {
+                      try {
+                        await widget.authService.signInWithGoogle();
+                      } on AuthException catch (e) {
+                        if (!mounted) return;
+                        setState(() {
+                          _statusMessage = e.message;
+                          _isError = true;
+                        });
+                      }
+                    },
                     icon: const Icon(Icons.g_mobiledata, size: 26),
                     label: const Text('Continue with Google'),
                     style: OutlinedButton.styleFrom(

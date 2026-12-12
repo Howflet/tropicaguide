@@ -90,6 +90,7 @@ Required topic questions answered in the deck: **TRO-U1** (simultaneous edits) a
 - The recommendation evaluation is a small fixed set with rule-defined feasibility labels, not a user study.
 - Concurrency is modeled with expected versions in-process; packet-level reordering across two physical devices is not simulated.
 - App Check (the optional stretch service) is not enabled.
+- Cloud Functions require the Firebase Blaze plan. The functions in `functions/` are ready to deploy with `firebase deploy --only functions` once billing is enabled; the local emulator works on the free plan.
 - Real-time multi-device sync depends on live Firebase credentials; the demo data and services run offline for reproducible tests.
 
 ## Getting Started
