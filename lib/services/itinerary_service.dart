@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/itinerary_item.dart';
@@ -22,11 +24,13 @@ class ItineraryService extends ChangeNotifier {
   static const String _storageKey = 'tropicaguide_itinerary_items_v1';
 
   final bool useCloudFirebase;
+  final bool useCloudStorage;
   final Map<String, List<ItineraryItem>> _itemsByTrip = {};
   final Map<String, double> _uploadProgressByItem = {};
 
   ItineraryService({
     this.useCloudFirebase = false,
+    this.useCloudStorage = false,
     Map<String, List<ItineraryItem>>? initialItems,
   }) {
     if (initialItems != null) {
@@ -512,14 +516,53 @@ class ItineraryService extends ChangeNotifier {
       );
     }
 
-    for (final step in const [0.25, 0.55, 0.85, 1.0]) {
-      _uploadProgressByItem[itemId] = step;
-      notifyListeners();
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+    final String storageUrl;
+    if (useCloudStorage) {
+      try {
+        // A bundled demo image is uploaded so the flow is reproducible without
+        // a platform file picker.
+        final data = await rootBundle.load('assets/demo_photos/tropica_demo.jpg');
+        final bytes = data.buffer.asUint8List();
+        if (bytes.length > 8 * 1024 * 1024) {
+          throw const ItineraryException(
+            'file-too-large',
+            'Trip photo exceeds the 8 MB Cloud Storage size limit.',
+          );
+        }
+        final ref = FirebaseStorage.instance.ref(
+          'trips/${trip.tripId}/$itemId-$cleanName',
+        );
+        final uploadTask = ref.putData(
+          bytes,
+          SettableMetadata(contentType: 'image/jpeg'),
+        );
+        uploadTask.snapshotEvents.listen((snapshot) {
+          if (snapshot.totalBytes > 0) {
+            _uploadProgressByItem[itemId] =
+                snapshot.bytesTransferred / snapshot.totalBytes;
+            notifyListeners();
+          }
+        });
+        final snapshot = await uploadTask;
+        storageUrl = await snapshot.ref.getDownloadURL();
+      } on FirebaseException catch (e) {
+        _uploadProgressByItem.remove(itemId);
+        notifyListeners();
+        throw ItineraryException(
+          'storage-${e.code}',
+          e.message ?? 'Cloud Storage upload failed (${e.code}).',
+        );
+      }
+    } else {
+      for (final step in const [0.25, 0.55, 0.85, 1.0]) {
+        _uploadProgressByItem[itemId] = step;
+        notifyListeners();
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      storageUrl =
+          'https://storage.googleapis.com/tropicaguide-mad26.firebasestorage.app/trips/${trip.tripId}/$itemId-$cleanName';
     }
 
-    final storageUrl =
-        'https://storage.googleapis.com/tropicaguide-mad26.firebasestorage.app/trips/${trip.tripId}/$itemId-$cleanName';
     await updateItineraryItem(
       trip: trip,
       actorUid: actorUid,

@@ -55,6 +55,11 @@ class ObservabilityService extends ChangeNotifier {
   // Firebase Crashlytics symbolicated incident log (Service #8)
   final List<CrashlyticsIncidentRecord> _crashIncidents = [];
 
+  // Real service error surfacing
+  String? _lastServiceError;
+  String? _remoteConfigStatus;
+  Map<String, String> _remoteConfigValues = const {};
+
   ObservabilityService({this.useCloudFirebase = false}) {
     _seedInitialTelemetry();
   }
@@ -62,6 +67,10 @@ class ObservabilityService extends ChangeNotifier {
   bool get seasonalSunsetThemeEnabled => _seasonalSunsetThemeEnabled;
   bool get gamifiedPackingBadgesEnabled => _gamifiedPackingBadgesEnabled;
   String get seasonalBannerTitle => _seasonalBannerTitle;
+  String? get lastServiceError => _lastServiceError;
+  String? get remoteConfigStatus => _remoteConfigStatus;
+  Map<String, String> get remoteConfigValues =>
+      Map.unmodifiable(_remoteConfigValues);
 
   List<AnalyticsEventRecord> get analyticsEvents =>
       List.unmodifiable(_analyticsEvents);
@@ -92,23 +101,50 @@ class ObservabilityService extends ChangeNotifier {
   }
 
   Future<void> initializeRemoteConfig() async {
-    if (useCloudFirebase) {
-      try {
-        final remoteConfig = FirebaseRemoteConfig.instance;
-        await remoteConfig.setDefaults(const {
-          'seasonal_sunset_theme_enabled': false,
-          'gamified_packing_badges_enabled': true,
-          'seasonal_banner_title':
-              'Winter Sun Island Escape · Live Collaborative Sprint',
-        });
-        await remoteConfig.fetchAndActivate();
-        _seasonalSunsetThemeEnabled =
-            remoteConfig.getBool('seasonal_sunset_theme_enabled');
-        _gamifiedPackingBadgesEnabled =
-            remoteConfig.getBool('gamified_packing_badges_enabled');
-        _seasonalBannerTitle =
-            remoteConfig.getString('seasonal_banner_title');
-      } catch (_) {}
+    await refreshRemoteConfig();
+  }
+
+  /// Re-fetches Remote Config from Firebase so a console change can be shown
+  /// live without restarting the app.
+  Future<void> refreshRemoteConfig() async {
+    if (!useCloudFirebase) {
+      _remoteConfigStatus = 'Remote Config disabled (offline demo mode).';
+      notifyListeners();
+      return;
+    }
+    try {
+      final remoteConfig = FirebaseRemoteConfig.instance;
+      await remoteConfig.setConfigSettings(
+        RemoteConfigSettings(
+          fetchTimeout: const Duration(seconds: 30),
+          // Zero for the classroom demo so console edits appear immediately.
+          minimumFetchInterval: Duration.zero,
+        ),
+      );
+      await remoteConfig.setDefaults(const {
+        'seasonal_sunset_theme_enabled': false,
+        'gamified_packing_badges_enabled': true,
+        'seasonal_banner_title':
+            'Winter Sun Island Escape · Live Collaborative Sprint',
+      });
+      final activated = await remoteConfig.fetchAndActivate();
+      _seasonalSunsetThemeEnabled =
+          remoteConfig.getBool('seasonal_sunset_theme_enabled');
+      _gamifiedPackingBadgesEnabled =
+          remoteConfig.getBool('gamified_packing_badges_enabled');
+      _seasonalBannerTitle = remoteConfig.getString('seasonal_banner_title');
+      _remoteConfigValues = remoteConfig.getAll().map(
+        (key, value) => MapEntry(key, value.asString()),
+      );
+      final now = DateTime.now();
+      final stamp =
+          '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+      _remoteConfigStatus =
+          '${activated ? 'Activated' : 'Using cached'} ${_remoteConfigValues.length} parameters at $stamp.';
+      _lastServiceError = null;
+    } catch (e) {
+      _remoteConfigStatus = 'Fetch failed - showing defaults.';
+      _lastServiceError = 'Remote Config: $e';
     }
     notifyListeners();
   }
@@ -158,7 +194,9 @@ class ObservabilityService extends ChangeNotifier {
           name: name,
           parameters: parameters,
         );
-      } catch (_) {}
+      } on Exception catch (e) {
+        _lastServiceError = 'Analytics: $e';
+      }
     }
     notifyListeners();
     return record;
@@ -188,7 +226,9 @@ class ObservabilityService extends ChangeNotifier {
           reason: 'TropicaGuide Demo Crashlytics Verification',
           fatal: fatalSimulation,
         );
-      } catch (_) {}
+      } on Exception catch (e) {
+        _lastServiceError = 'Crashlytics: $e';
+      }
     }
 
     await logAnalyticsEvent(

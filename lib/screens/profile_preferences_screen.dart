@@ -375,6 +375,50 @@ class _ProfilePreferencesScreenState extends State<ProfilePreferencesScreen> {
                       onChanged: (val) => widget.observabilityService
                           .toggleGamifiedPackingBadges(val),
                     ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            widget.observabilityService.remoteConfigStatus ??
+                                'Remote Config not fetched yet.',
+                            key: const Key('remote_config_status_text'),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          key: const Key('fetch_remote_config_button'),
+                          onPressed: () => widget.observabilityService
+                              .refreshRemoteConfig(),
+                          icon: const Icon(
+                            Icons.cloud_download_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('Fetch Latest'),
+                        ),
+                      ],
+                    ),
+                    if (widget.observabilityService.lastServiceError !=
+                        null) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        key: const Key('observability_error_banner'),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.red.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.red.shade300),
+                        ),
+                        child: Text(
+                          widget.observabilityService.lastServiceError!,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.red.shade900,
+                          ),
+                        ),
+                      ),
+                    ],
                     const Divider(height: 16),
                     const Text(
                       'Firebase Analytics Event Funnel:',
