@@ -277,22 +277,40 @@ class AuthService extends ChangeNotifier {
     }
 
     if (useCloudFirebase) {
-      try {
+      await _runFirebaseAuth(() async {
         await FirebaseAuth.instance.signInWithEmailAndPassword(
           email: normalizedEmail,
           password: password,
         );
-      } catch (_) {
-        // Fallback to local verified profile state when running offline/tests
-      }
+      });
     }
 
     final profile = _profilesStore.values.firstWhere(
       (p) => p.email.toLowerCase() == normalizedEmail,
     );
+    // The seeded demo profiles keep stable local ids so trip membership stays
+    // intact; Firebase-backed writes use FirebaseAuth.currentUser.uid instead.
     _currentProfile = profile;
     notifyListeners();
     return profile;
+  }
+
+  Future<void> _runFirebaseAuth(Future<void> Function() action) async {
+    try {
+      await action();
+    } on FirebaseAuthException catch (e) {
+      throw AuthException(
+        e.code,
+        e.message ?? 'Firebase Authentication failed (${e.code}).',
+      );
+    } on MissingPluginException {
+      throw const AuthException(
+        'firebase-unavailable',
+        'Firebase Authentication is not available on this platform.',
+      );
+    } on Exception catch (e) {
+      throw AuthException('auth-service-error', 'Authentication error: $e');
+    }
   }
 
   Future<TravelerProfile> registerWithEmailAndPassword({
@@ -323,9 +341,29 @@ class AuthService extends ChangeNotifier {
       );
     }
 
-    final uid = 'uid-${DateTime.now().millisecondsSinceEpoch}';
+    var profileUid = 'uid-${DateTime.now().millisecondsSinceEpoch}';
+
+    if (useCloudFirebase) {
+      String? firebaseUid;
+      await _runFirebaseAuth(() async {
+        final credential =
+            await FirebaseAuth.instance.createUserWithEmailAndPassword(
+          email: normalizedEmail,
+          password: password,
+        );
+        firebaseUid = credential.user?.uid;
+      });
+      if (firebaseUid == null) {
+        throw const AuthException(
+          'registration-failed',
+          'Firebase did not return a user for the new account.',
+        );
+      }
+      profileUid = firebaseUid!;
+    }
+
     final profile = TravelerProfile(
-      uid: uid,
+      uid: profileUid,
       email: normalizedEmail,
       displayName: displayName.trim(),
       preferences: const ['Beach & Water', 'Local Food'],
@@ -333,22 +371,21 @@ class AuthService extends ChangeNotifier {
     );
 
     _credentialsStore[normalizedEmail] = password;
-    _profilesStore[uid] = profile;
+    _profilesStore[profileUid] = profile;
     _currentProfile = profile;
 
     if (useCloudFirebase) {
       try {
-        final credential =
-            await FirebaseAuth.instance.createUserWithEmailAndPassword(
-          email: normalizedEmail,
-          password: password,
-        );
-        final fbUid = credential.user?.uid ?? uid;
         await FirebaseFirestore.instance
             .collection('users')
-            .doc(fbUid)
-            .set(profile.copyWith(uid: fbUid).toMap());
-      } catch (_) {}
+            .doc(profileUid)
+            .set(profile.toMap());
+      } on FirebaseException catch (e) {
+        throw AuthException(
+          'firestore-${e.code}',
+          e.message ?? 'Could not save the traveler profile to Firestore.',
+        );
+      }
     }
 
     notifyListeners();
@@ -439,11 +476,11 @@ class AuthService extends ChangeNotifier {
     final normalizedEmail = email.trim().toLowerCase();
     _lastPasswordResetEmail = normalizedEmail;
     if (useCloudFirebase) {
-      try {
+      await _runFirebaseAuth(() async {
         await FirebaseAuth.instance.sendPasswordResetEmail(
           email: normalizedEmail,
         );
-      } catch (_) {}
+      });
     }
     notifyListeners();
   }
@@ -488,12 +525,23 @@ class AuthService extends ChangeNotifier {
     }
 
     if (useCloudFirebase) {
+      // The seeded demo profile's local id differs from its Firebase Auth uid;
+      // Firestore rules require the document id to equal auth.uid.
+      final firebaseUid = FirebaseAuth.instance.currentUser?.uid ?? targetUid;
       try {
         await FirebaseFirestore.instance
             .collection('users')
-            .doc(targetUid)
-            .set(updated.toMap(), SetOptions(merge: true));
-      } catch (_) {}
+            .doc(firebaseUid)
+            .set(
+              updated.copyWith(uid: firebaseUid).toMap(),
+              SetOptions(merge: true),
+            );
+      } on FirebaseException catch (e) {
+        throw AuthException(
+          'firestore-${e.code}',
+          e.message ?? 'Could not save private preferences to Firestore.',
+        );
+      }
     }
 
     notifyListeners();
@@ -535,13 +583,13 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  TripSummary createTrip({
+  Future<TripSummary> createTrip({
     required String title,
     required String destination,
     required DateTime startDate,
     required DateTime endDate,
     double groupBudget = 1200.0,
-  }) {
+  }) async {
     final user = _currentProfile;
     if (user == null) {
       throw const AuthException(
@@ -575,12 +623,32 @@ class AuthService extends ChangeNotifier {
     );
     _trips.insert(0, trip);
     if (useCloudFirebase) {
+      final firebaseUid = FirebaseAuth.instance.currentUser?.uid;
+      if (firebaseUid == null) {
+        _trips.remove(trip);
+        throw const AuthException(
+          'unauthenticated',
+          'Firebase session is not active. Sign in again before creating a trip.',
+        );
+      }
+      // Mirror the trip with the Firebase uid so security rules accept it.
+      final cloudTrip = trip.copyWith(
+        ownerId: firebaseUid,
+        memberIds: [firebaseUid],
+        memberRoles: {firebaseUid: 'owner'},
+      );
       try {
-        FirebaseFirestore.instance
+        await FirebaseFirestore.instance
             .collection('trips')
             .doc(trip.tripId)
-            .set(trip.toMap());
-      } catch (_) {}
+            .set(cloudTrip.toMap());
+      } on FirebaseException catch (e) {
+        _trips.remove(trip);
+        throw AuthException(
+          'firestore-${e.code}',
+          e.message ?? 'Could not create the trip in Firestore.',
+        );
+      }
     }
     notifyListeners();
     return trip;

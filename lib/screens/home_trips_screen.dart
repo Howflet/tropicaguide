@@ -126,19 +126,19 @@ class _HomeTripsScreenState extends State<HomeTripsScreen> {
                 ),
                 ElevatedButton(
                   key: const Key('confirm_create_trip_button'),
-                  onPressed: () {
+                  onPressed: () async {
                     try {
                       final budget =
                           double.tryParse(budgetController.text.trim()) ??
                               1200.0;
-                      widget.authService.createTrip(
+                      await widget.authService.createTrip(
                         title: titleController.text,
                         destination: destinationController.text,
                         startDate: DateTime(2026, 7, 10),
                         endDate: DateTime(2026, 7, 14),
                         groupBudget: budget,
                       );
-                      Navigator.of(ctx).pop();
+                      if (ctx.mounted) Navigator.of(ctx).pop();
                     } on AuthException catch (e) {
                       setDialogState(() {
                         dialogError = e.message;

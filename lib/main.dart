@@ -22,17 +22,17 @@ Future<void> main() async {
   } catch (_) {
     // Allows running in test or offline environments without platform channels
   }
-  final itineraryService = ItineraryService();
+  final itineraryService = ItineraryService(useCloudStorage: true);
   await itineraryService.loadFromLocalCache();
   final activitySearchService = ActivitySearchService();
   await activitySearchService.loadCatalogFromCache();
   final collaborationService = CollaborationService();
   await collaborationService.loadFromLocalCache();
-  final observabilityService = ObservabilityService();
+  final observabilityService = ObservabilityService(useCloudFirebase: true);
   await observabilityService.initializeRemoteConfig();
   runApp(
     TropicaGuideApp(
-      authService: AuthService(),
+      authService: AuthService(useCloudFirebase: true),
       itineraryService: itineraryService,
       activitySearchService: activitySearchService,
       collaborationService: collaborationService,
